@@ -896,7 +896,7 @@ img[data-lightbox]:focus-visible { outline: 3px solid var(--accent); outline-off
 <script src="guest-quiz-share-core.js?v=20261116-question-resume"></script>
 <script src="public-author-label-core.js"></script>
 <script src="collaboration-trash-core.js"></script>
-<script src="firestore-store.js?v=20261116-live-seek"></script>
+<script src="firestore-store.js?v=20261215-private-trash"></script>
 <script src="choice-order-core.js"></script>
 <script src="image-lightbox-core.js"></script>
 <script src="quiz-trigger-core.js?v=20260825-seek"></script>
@@ -927,7 +927,10 @@ const firebaseConfig = {
 };
 if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
-const store = FirestoreStore.createFirestoreStore(db, firebase.firestore.FieldValue, () => Date.now());
+// 이 배포에서는 공개 자료실이 닫혀 있어 비공개 세트 정리 시에도 조회할 수 없다.
+const store = FirestoreStore.createFirestoreStore(db, firebase.firestore.FieldValue, () => Date.now(), {
+  publicLibraryEnabled: false
+});
 const SV_TS = firebase.firestore.FieldValue.serverTimestamp();
 let guestServices = null;
 let guestAuthReadyPromise = null;

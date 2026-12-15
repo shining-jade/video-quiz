@@ -3409,6 +3409,44 @@ rulesTest('counter-ready active image add/delete requires one exact parent mutat
   await assertFails(updateDoc(doc(owner, 'quiz_sets/set1'), { imageCount: 2 }));
 });
 
+rulesTest('guest-first trash lets the owner trash and restore a new private set with public reads denied', async () => {
+  const owner = actorFirestore('owner');
+  const store = createFirestoreStore(compatStoreDb(owner),
+    { serverTimestamp, delete: deleteField }, Date.now, { publicLibraryEnabled: false });
+  const ref = doc(owner, 'quiz_sets/private');
+  await setDoc(ref, {
+    ownerUid: actors.owner.uid, ownerEmail: actors.owner.email, title: '내 세트',
+    lifecycleState: 'active', collaboratorCount: 0, imageCount: 0
+  });
+  await assertFails(getDocFromServer(doc(owner, 'published_quiz_sets/private')));
+  await assertFails(updateDoc(doc(actorFirestore('otherTeacher'), ref.path), {
+    lifecycleState: 'trashed', trashedAt: serverTimestamp(), purgeStartedAt: null,
+    contentRevision: serverTimestamp()
+  }));
+  await store.moveSetToTrash('private', actors.owner);
+  const trashed = await adminRead(ref.path);
+  assert.equal(trashed.lifecycleState, 'trashed');
+  assert.ok(trashed.trashedAt instanceof Timestamp);
+  await store.restoreSet('private', actors.owner);
+  const restored = await adminRead(ref.path);
+  assert.equal(restored.lifecycleState, 'active');
+  assert.equal(restored.trashedAt, undefined);
+  assert.equal(restored.title, '내 세트');
+});
+
+rulesTest('guest-first trash purges a private set and its image without public library access', async () => {
+  const store = createFirestoreStore(compatStoreDb(actorFirestore('owner')),
+    { serverTimestamp, delete: deleteField }, Date.now, { publicLibraryEnabled: false });
+  await adminWrite('quiz_sets/set1', {
+    ...await adminRead('quiz_sets/set1'), lifecycleState: 'trashed', trashedAt: Timestamp.now()
+  });
+  await store.beginSetPurge('set1', 'immediate', actors.owner);
+  assert.equal((await store.continueSetPurge('set1')).deleted, 1);
+  assert.equal(await adminRead('images/set1/q/0'), undefined);
+  assert.equal((await store.continueSetPurge('set1')).done, true);
+  assert.equal(await adminRead('quiz_sets/set1'), undefined);
+});
+
 rulesTest('strict counters reject malformed create, legacy promotion, underflow and purge transitions', async () => {
   await resetFirestore();
   const owner = actorFirestore('owner');

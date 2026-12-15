@@ -215,7 +215,7 @@
     return value;
   }
 
-  function createFirestoreStore(db, fieldValue, nowFn) {
+  function createFirestoreStore(db, fieldValue, nowFn, { publicLibraryEnabled = true } = {}) {
     // Rules는 activationLeaseUntil을 request.time + 120초까지만 허용한다. 리스를 상한과
     // 똑같이 계산하면 여유가 0초라, 기기 시계가 서버보다 조금이라도 빠르면 반 활성화가
     // permission-denied로 거부된다(그래서 "됐다 안 됐다" 한다). 시계 오차 여유를 빼고
@@ -2120,10 +2120,10 @@
     async function moveSetToTrash(setId, actor) {
       const current = actor || {};
       const reference = db.doc('quiz_sets/' + setId);
-      const publicReference = db.doc('published_quiz_sets/' + setId);
+      const publicReference = publicLibraryEnabled ? db.doc('published_quiz_sets/' + setId) : null;
       return db.runTransaction(async transaction => {
         const snapshot = await transaction.get(reference);
-        const publicSnapshot = await transaction.get(publicReference);
+        const publicSnapshot = publicReference ? await transaction.get(publicReference) : null;
         const set = quizSetValue(snapshot);
         if (!set || set.ownerUid !== current.uid || !activeSet(set)) {
           throw new Error('소유자만 활성 세트를 휴지통으로 이동할 수 있습니다.');
@@ -2170,10 +2170,10 @@
         throw new Error('영구 삭제 방식이 올바르지 않습니다.');
       }
       const reference = db.doc('quiz_sets/' + setId);
-      const publicReference = db.doc('published_quiz_sets/' + setId);
+      const publicReference = publicLibraryEnabled ? db.doc('published_quiz_sets/' + setId) : null;
       return db.runTransaction(async transaction => {
         const snapshot = await transaction.get(reference);
-        const publicSnapshot = await transaction.get(publicReference);
+        const publicSnapshot = publicReference ? await transaction.get(publicReference) : null;
         const set = quizSetValue(snapshot);
         if (!set || !set.trashedAt) {
           throw new Error('휴지통에 있는 세트만 영구 삭제할 수 있습니다.');
@@ -2263,7 +2263,7 @@
           if (await purgeOneChild(setId, 'image', document)) deleted += 1;
         }
       }
-      if (deleted < 200) {
+      if (publicLibraryEnabled && deleted < 200) {
         const publicImageSnapshot = await db.collection(
           'published_quiz_sets/' + setId + '/images'
         ).limit(200 - deleted).get({ source: 'server' });
@@ -2284,22 +2284,25 @@
         'quiz_sets/' + setId + '/collaborators'
       ).limit(1).get();
       const imageProbe = await db.collection('images/' + setId + '/q').limit(1).get();
-      const publicImageProbe = await db.collection(
-        'published_quiz_sets/' + setId + '/images'
-      ).limit(1).get({ source: 'server' });
-      const publicParentSnapshot = await db.doc(
-        'published_quiz_sets/' + setId
-      ).get({ source: 'server' });
-      if (publicParentSnapshot.exists) {
-        const publicParent = requireStoredProjection(
-          publicParentSnapshot.data() || {}, setId
-        );
-        if (publicParent.status === 'published') {
-          throw new Error('공개 projection이 보이는 동안 원본 parent를 정리할 수 없습니다.');
-        }
-      }
-      if (!collaboratorProbe.empty || !imageProbe.empty || !publicImageProbe.empty) {
+      if (!collaboratorProbe.empty || !imageProbe.empty) {
         return { done: false, deleted: 0, parentDeleted: false };
+      }
+      if (publicLibraryEnabled) {
+        const publicImageProbe = await db.collection(
+          'published_quiz_sets/' + setId + '/images'
+        ).limit(1).get({ source: 'server' });
+        if (!publicImageProbe.empty) return { done: false, deleted: 0, parentDeleted: false };
+        const publicParentSnapshot = await db.doc(
+          'published_quiz_sets/' + setId
+        ).get({ source: 'server' });
+        if (publicParentSnapshot.exists) {
+          const publicParent = requireStoredProjection(
+            publicParentSnapshot.data() || {}, setId
+          );
+          if (publicParent.status === 'published') {
+            throw new Error('공개 projection이 보이는 동안 원본 parent를 정리할 수 없습니다.');
+          }
+        }
       }
       const result = await db.runTransaction(async transaction => {
         const latestSnapshot = await transaction.get(reference);
